@@ -37,16 +37,16 @@ No paid hosting, subscriptions, domains, APIs, or trials are required.
 
 ## Planned architecture
 
-1. Python agent collects readings on the Linux server.
-2. Python backend receives and validates readings.
-3. Database stores readings, servers, accounts, and alerts.
-4. Web dashboard displays status and history.
+1. Python agent collects readings on the Linux server (psutil).
+2. Python backend (FastAPI) receives and validates readings.
+3. Database stores readings, servers, accounts, and alerts (SQLite planned).
+4. Web dashboard displays status and history (plain HTML and JavaScript planned).
 
-Framework and database choices will be documented as development progresses.
+All chosen tools are free and open source.
 
 ## Milestones
 
-- [ ] 1. Set up the Linux lab and collect system readings.
+- [x] 1. Set up the Linux lab and collect system readings.
 - [ ] 2. Send, store, and display readings.
 - [ ] 3. Add history, charts, alerts, and missing-report detection.
 - [ ] 4. Add login, permissions, and reliability tests.
@@ -63,4 +63,20 @@ and detection of missing readings.
 
 ## Current status
 
-Planning. Application code has not been implemented yet.
+Early development.
+
+- Milestone 1 (Foundation): complete. Ubuntu Server VM (VirtualBox, bridged network) and a Python script (`agent/collect.py`) that reads CPU, memory, disk, and uptime. Lab details are in `docs/lab-setup.md`.
+- Milestone 2.1 (Backend skeleton): complete. FastAPI backend (`backend/main.py`) with a health check and a validated `POST /readings` endpoint. Readings are not stored yet, and the agent does not send data yet.
+- Next: 2.2 storage in SQLite and the first automated tests.
+
+## Run the backend (Windows)
+
+```
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn main:app --reload
+```
+
+Then open http://127.0.0.1:8000/docs to try it.

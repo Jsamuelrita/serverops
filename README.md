@@ -66,8 +66,9 @@ and detection of missing readings.
 Early development.
 
 - Milestone 1 (Foundation): complete. Ubuntu Server VM (VirtualBox, bridged network) and a Python script (`agent/collect.py`) that reads CPU, memory, disk, and uptime. Lab details are in `docs/lab-setup.md`.
-- Milestone 2.1 (Backend skeleton): complete. FastAPI backend (`backend/main.py`) with a health check and a validated `POST /readings` endpoint. Readings are not stored yet, and the agent does not send data yet.
-- Next: 2.2 storage in SQLite and the first automated tests.
+- Milestone 2.1 (Backend skeleton): complete. FastAPI backend with a health check and a validated `POST /readings` endpoint.
+- Milestone 2.2 (Storage and tests): complete. Readings are saved in SQLite, `GET /servers/{server_name}/latest` returns the newest one, and the first automated tests run with pytest.
+- Next: 2.3 the agent sends real readings from the VM to the backend.
 
 ## Run the backend (Windows)
 
@@ -80,3 +81,13 @@ uvicorn main:app --reload
 ```
 
 Then open http://127.0.0.1:8000/docs to try it.
+
+
+
+## Run the tests (Windows)
+
+```
+cd backend
+pip install -r requirements-dev.txt
+pytest
+```

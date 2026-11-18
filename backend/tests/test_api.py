@@ -3,6 +3,9 @@ from fastapi.testclient import TestClient
 
 from main import app
 
+TOKEN = "test-token"
+HEADERS = {"X-API-Key": TOKEN}
+
 VALID = {
     "server_name": "serverops-lab",
     "cpu_percent": 12.5,
@@ -16,6 +19,15 @@ VALID = {
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("SERVEROPS_DB", str(tmp_path / "test.db"))
+    monkeypatch.setenv("SERVEROPS_TOKEN", TOKEN)
+    with TestClient(app, headers=HEADERS) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def anon_client(tmp_path, monkeypatch):
+    monkeypatch.setenv("SERVEROPS_DB", str(tmp_path / "test.db"))
+    monkeypatch.setenv("SERVEROPS_TOKEN", TOKEN)
     with TestClient(app) as test_client:
         yield test_client
 
@@ -59,8 +71,28 @@ def test_latest_for_unknown_server_is_404(client):
 
 def test_reading_survives_restart(tmp_path, monkeypatch):
     monkeypatch.setenv("SERVEROPS_DB", str(tmp_path / "restart.db"))
-    with TestClient(app) as first:
+    monkeypatch.setenv("SERVEROPS_TOKEN", TOKEN)
+    with TestClient(app, headers=HEADERS) as first:
         first.post("/readings", json=VALID)
-    with TestClient(app) as second:
+    with TestClient(app, headers=HEADERS) as second:
         response = second.get("/servers/serverops-lab/latest")
         assert response.status_code == 200
+
+
+def test_missing_token_is_rejected_and_nothing_is_saved(anon_client):
+    response = anon_client.post("/readings", json=VALID)
+    assert response.status_code == 401
+    assert anon_client.get("/servers/serverops-lab/latest").status_code == 404
+
+
+def test_wrong_token_is_rejected(client):
+    response = client.post(
+        "/readings", json=VALID, headers={"X-API-Key": "wrong-token"}
+    )
+    assert response.status_code == 401
+
+
+def test_server_without_configured_token_rejects_everything(client, monkeypatch):
+    monkeypatch.delenv("SERVEROPS_TOKEN")
+    response = client.post("/readings", json=VALID)
+    assert response.status_code == 401

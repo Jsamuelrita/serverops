@@ -1,10 +1,23 @@
+import os
+import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Security
+from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 
 from database import get_latest_reading, init_db, save_reading
+
+api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+
+
+def require_token(key: str | None = Security(api_key_header)):
+    expected = os.environ.get("SERVEROPS_TOKEN", "")
+    if not expected or not key or not secrets.compare_digest(
+        key.encode(), expected.encode()
+    ):
+        raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
 
 @asynccontextmanager
@@ -30,7 +43,7 @@ def health():
     return {"status": "ok"}
 
 
-@app.post("/readings", status_code=201)
+@app.post("/readings", status_code=201, dependencies=[Depends(require_token)])
 def receive_reading(reading: Reading):
     received_at = datetime.now(timezone.utc).isoformat()
     reading_id = save_reading(reading.model_dump(), received_at)

@@ -1,0 +1,6 @@
+{
+  "backend_url": "http://WINDOWS-PC-IP:8000",
+  "server_name": "serverops-lab",
+  "token": "PASTE-TOKEN-HERE",
+  "interval_seconds": 10
+}

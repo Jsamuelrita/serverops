@@ -91,3 +91,22 @@ cd backend
 pip install -r requirements-dev.txt
 pytest
 ```
+
+
+## Run the agent (Linux VM)
+
+```
+cd ~/serverops-agent
+source venv/bin/activate
+cp config.example.json config.json   # then edit backend_url and token
+python collect.py
+```
+
+The backend needs the same token in the `SERVEROPS_TOKEN` environment variable and must listen on the network:
+
+```
+$env:SERVEROPS_TOKEN = "your-token"
+uvicorn main:app --host 0.0.0.0 --port 8000
+```
+
+Never commit `config.json` or the token.

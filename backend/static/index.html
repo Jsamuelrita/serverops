@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ServerOps Dashboard</title>
+  <style>
+    :root { --bg: #f4f5f7; --card: #ffffff; --text: #1d2330; --muted: #667085;
+            --bar-bg: #e4e7ec; --bar: #2f6fed; --border: #d8dce3; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #14171d; --card: #1e232c; --text: #e8eaee; --muted: #9aa3b2;
+              --bar-bg: #2d3441; --bar: #5b8def; --border: #333b49; }
+    }
+    body { margin: 0; padding: 24px; background: var(--bg); color: var(--text);
+           font-family: system-ui, sans-serif; }
+    h1 { margin: 0 0 4px; font-size: 1.5rem; }
+    #status { color: var(--muted); margin-bottom: 20px; font-size: 0.9rem; }
+    #servers { display: grid; gap: 16px;
+               grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+    .card { background: var(--card); border: 1px solid var(--border);
+            border-radius: 10px; padding: 16px; }
+    .card h2 { margin: 0 0 12px; font-size: 1.1rem; }
+    .metric { margin-bottom: 10px; }
+    .metric-row { display: flex; justify-content: space-between; font-size: 0.9rem; }
+    .bar { height: 8px; background: var(--bar-bg); border-radius: 4px; margin-top: 4px; }
+    .fill { height: 100%; background: var(--bar); border-radius: 4px; }
+    .meta { color: var(--muted); font-size: 0.85rem; margin-top: 4px; }
+    .empty { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <h1>ServerOps</h1>
+  <div id="status">Loading...</div>
+  <div id="servers"></div>
+
+  <script>
+    function formatUptime(seconds) {
+      const d = Math.floor(seconds / 86400);
+      const h = Math.floor((seconds % 86400) / 3600);
+      const m = Math.floor((seconds % 3600) / 60);
+      if (d > 0) return d + "d " + h + "h " + m + "m";
+      if (h > 0) return h + "h " + m + "m";
+      return m + "m " + (seconds % 60) + "s";
+    }
+
+    function formatAge(isoTime) {
+      const seconds = Math.max(0, Math.round((Date.now() - new Date(isoTime)) / 1000));
+      if (seconds < 60) return seconds + " seconds ago";
+      if (seconds < 3600) return Math.floor(seconds / 60) + " minutes ago";
+      return Math.floor(seconds / 3600) + " hours ago";
+    }
+
+    function makeMetric(label, percent) {
+      const wrap = document.createElement("div");
+      wrap.className = "metric";
+      const row = document.createElement("div");
+      row.className = "metric-row";
+      const name = document.createElement("span");
+      name.textContent = label;
+      const value = document.createElement("span");
+      value.textContent = percent.toFixed(1) + "%";
+      row.append(name, value);
+      const bar = document.createElement("div");
+      bar.className = "bar";
+      const fill = document.createElement("div");
+      fill.className = "fill";
+      fill.style.width = Math.min(100, Math.max(0, percent)) + "%";
+      bar.append(fill);
+      wrap.append(row, bar);
+      return wrap;
+    }
+
+    function makeCard(server) {
+      const card = document.createElement("div");
+      card.className = "card";
+      const title = document.createElement("h2");
+      title.textContent = server.server_name;
+      card.append(title);
+      card.append(makeMetric("CPU", server.cpu_percent));
+      card.append(makeMetric("Memory", server.memory_percent));
+      card.append(makeMetric("Disk", server.disk_percent));
+      const uptime = document.createElement("div");
+      uptime.className = "meta";
+      uptime.textContent = "Uptime: " + formatUptime(server.uptime_seconds)
+        + " | CPUs: " + server.cpu_count;
+      const contact = document.createElement("div");
+      contact.className = "meta";
+      contact.textContent = "Last contact: " + formatAge(server.received_at);
+      card.append(uptime, contact);
+      return card;
+    }
+
+    async function refresh() {
+      const status = document.getElementById("status");
+      const container = document.getElementById("servers");
+      try {
+        const response = await fetch("/servers");
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        const servers = await response.json();
+        container.replaceChildren(...servers.map(makeCard));
+        if (servers.length === 0) {
+          status.textContent = "No readings yet. Start an agent to see a server here.";
+        } else {
+          status.textContent = "Updated " + new Date().toLocaleTimeString()
+            + " (refreshes every 5 seconds)";
+        }
+      } catch (error) {
+        status.textContent = "Cannot reach the backend: " + error.message;
+      }
+    }
+
+    refresh();
+    setInterval(refresh, 5000);
+  </script>
+</body>
+</html>

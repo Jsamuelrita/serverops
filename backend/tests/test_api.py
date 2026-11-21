@@ -96,3 +96,27 @@ def test_server_without_configured_token_rejects_everything(client, monkeypatch)
     monkeypatch.delenv("SERVEROPS_TOKEN")
     response = client.post("/readings", json=VALID)
     assert response.status_code == 401
+
+
+
+
+def test_servers_lists_latest_reading_per_server(client):
+    client.post("/readings", json=VALID)
+    client.post("/readings", json={**VALID, "cpu_percent": 77.0})
+    client.post("/readings", json={**VALID, "server_name": "other"})
+    response = client.get("/servers")
+    assert response.status_code == 200
+    data = response.json()
+    assert [s["server_name"] for s in data] == ["other", "serverops-lab"]
+    lab = next(s for s in data if s["server_name"] == "serverops-lab")
+    assert lab["cpu_percent"] == 77.0
+
+
+def test_servers_is_empty_before_any_reading(client):
+    assert client.get("/servers").json() == []
+
+
+def test_dashboard_page_is_served(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]

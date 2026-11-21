@@ -39,15 +39,15 @@ No paid hosting, subscriptions, domains, APIs, or trials are required.
 
 1. Python agent collects readings on the Linux server (psutil).
 2. Python backend (FastAPI) receives and validates readings.
-3. Database stores readings, servers, accounts, and alerts (SQLite planned).
-4. Web dashboard displays status and history (plain HTML and JavaScript planned).
+3. Database stores readings, servers, accounts, and alerts (SQLite).
+4. Web dashboard displays status and history (plain HTML and JavaScript).
 
 All chosen tools are free and open source.
 
 ## Milestones
 
 - [x] 1. Set up the Linux lab and collect system readings.
-- [ ] 2. Send, store, and display readings.
+- [X] 2. Send, store, and display readings.
 - [ ] 3. Add history, charts, alerts, and missing-report detection.
 - [ ] 4. Add login, permissions, and reliability tests.
 - [ ] 5. Polish, document, and demonstrate the application.
@@ -68,7 +68,9 @@ Early development.
 - Milestone 1 (Foundation): complete. Ubuntu Server VM (VirtualBox, bridged network) and a Python script (`agent/collect.py`) that reads CPU, memory, disk, and uptime. Lab details are in `docs/lab-setup.md`.
 - Milestone 2.1 (Backend skeleton): complete. FastAPI backend with a health check and a validated `POST /readings` endpoint.
 - Milestone 2.2 (Storage and tests): complete. Readings are saved in SQLite, `GET /servers/{server_name}/latest` returns the newest one, and the first automated tests run with pytest.
-- Next: 2.3 the agent sends real readings from the VM to the backend.
+- Milestoner 2.3 the agent sends real readings from the VM to the backend.
+- Milestone 2.4 (Dashboard): complete. A web page at `http://127.0.0.1:8000/` shows each server's CPU, memory, disk, uptime, and last-contact time, refreshing every 5 seconds. Milestone 2 is complete.
+- Next: Milestone 3, history, charts, alerts, and missing-report detection.
 
 ## Run the backend (Windows)
 
@@ -105,8 +107,12 @@ python collect.py
 The backend needs the same token in the `SERVEROPS_TOKEN` environment variable and must listen on the network:
 
 ```
-$env:SERVEROPS_TOKEN = "your-token"
+$env:SERVEROPS_TOKEN = "token"
 uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
 Never commit `config.json` or the token.
+
+## View the dashboard
+
+Start the backend, then open http://127.0.0.1:8000/ in a browser.

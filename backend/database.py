@@ -66,3 +66,20 @@ def get_latest_reading(server_name: str):
             (server_name,),
         ).fetchone()
         return dict(row) if row else None
+
+
+
+
+def get_latest_per_server():
+    with closing(get_connection()) as conn:
+        rows = conn.execute(
+            """
+            SELECT r.* FROM readings r
+            JOIN (
+                SELECT server_name, MAX(id) AS max_id
+                FROM readings GROUP BY server_name
+            ) latest ON r.id = latest.max_id
+            ORDER BY r.server_name
+            """
+        ).fetchall()
+        return [dict(row) for row in rows]

@@ -2,12 +2,21 @@ import os
 import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Security
+from fastapi.responses import FileResponse
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 
-from database import get_latest_reading, init_db, save_reading
+from database import (
+    get_latest_per_server,
+    get_latest_reading,
+    init_db,
+    save_reading,
+)
+
+STATIC_DIR = Path(__file__).parent / "static"
 
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
@@ -38,6 +47,11 @@ class Reading(BaseModel):
     cpu_count: int = Field(ge=1)
 
 
+@app.get("/", include_in_schema=False)
+def dashboard():
+    return FileResponse(STATIC_DIR / "index.html")
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
@@ -48,6 +62,11 @@ def receive_reading(reading: Reading):
     received_at = datetime.now(timezone.utc).isoformat()
     reading_id = save_reading(reading.model_dump(), received_at)
     return {"id": reading_id, "received_at": received_at, "reading": reading}
+
+
+@app.get("/servers")
+def list_servers():
+    return get_latest_per_server()
 
 
 @app.get("/servers/{server_name}/latest")

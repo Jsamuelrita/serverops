@@ -120,3 +120,33 @@ def test_dashboard_page_is_served(client):
     response = client.get("/")
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
+
+
+
+def test_history_returns_readings_oldest_first(client):
+    client.post("/readings", json={**VALID, "cpu_percent": 10.0})
+    client.post("/readings", json={**VALID, "cpu_percent": 20.0})
+    response = client.get("/servers/serverops-lab/history?minutes=60")
+    assert response.status_code == 200
+    assert [r["cpu_percent"] for r in response.json()] == [10.0, 20.0]
+
+
+def test_history_excludes_readings_outside_the_window(client):
+    from datetime import datetime, timedelta, timezone
+
+    from database import save_reading
+
+    old = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    save_reading({**VALID, "cpu_percent": 99.0}, old)
+    client.post("/readings", json={**VALID, "cpu_percent": 5.0})
+    response = client.get("/servers/serverops-lab/history?minutes=60")
+    assert [r["cpu_percent"] for r in response.json()] == [5.0]
+
+
+def test_history_for_unknown_server_is_empty(client):
+    assert client.get("/servers/nothing/history").json() == []
+
+
+def test_history_rejects_invalid_window(client):
+    assert client.get("/servers/serverops-lab/history?minutes=0").status_code == 422
+    assert client.get("/servers/serverops-lab/history?minutes=99999").status_code == 422

@@ -83,3 +83,18 @@ def get_latest_per_server():
             """
         ).fetchall()
         return [dict(row) for row in rows]
+
+
+
+def get_history(server_name: str, since: str):
+    with closing(get_connection()) as conn:
+        rows = conn.execute(
+            """
+            SELECT received_at, cpu_percent, memory_percent, disk_percent
+            FROM readings
+            WHERE server_name = ? AND received_at >= ?
+            ORDER BY id ASC
+            """,
+            (server_name, since),
+        ).fetchall()
+        return [dict(row) for row in rows]

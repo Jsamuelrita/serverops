@@ -6,17 +6,19 @@
   <title>ServerOps Dashboard</title>
   <style>
     :root { --bg: #f4f5f7; --card: #ffffff; --text: #1d2330; --muted: #667085;
-            --bar-bg: #e4e7ec; --bar: #2f6fed; --border: #d8dce3; }
+            --bar-bg: #e4e7ec; --bar: #2f6fed; --border: #d8dce3;
+            --cpu: #2f6fed; --mem: #12a150; --disk: #d9822b; }
     @media (prefers-color-scheme: dark) {
       :root { --bg: #14171d; --card: #1e232c; --text: #e8eaee; --muted: #9aa3b2;
-              --bar-bg: #2d3441; --bar: #5b8def; --border: #333b49; }
+              --bar-bg: #2d3441; --bar: #5b8def; --border: #333b49;
+              --cpu: #5b8def; --mem: #3ec47a; --disk: #f0a050; }
     }
     body { margin: 0; padding: 24px; background: var(--bg); color: var(--text);
            font-family: system-ui, sans-serif; }
     h1 { margin: 0 0 4px; font-size: 1.5rem; }
     #status { color: var(--muted); margin-bottom: 20px; font-size: 0.9rem; }
     #servers { display: grid; gap: 16px;
-               grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+               grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
     .card { background: var(--card); border: 1px solid var(--border);
             border-radius: 10px; padding: 16px; }
     .card h2 { margin: 0 0 12px; font-size: 1.1rem; }
@@ -25,7 +27,16 @@
     .bar { height: 8px; background: var(--bar-bg); border-radius: 4px; margin-top: 4px; }
     .fill { height: 100%; background: var(--bar); border-radius: 4px; }
     .meta { color: var(--muted); font-size: 0.85rem; margin-top: 4px; }
-    .empty { color: var(--muted); }
+    .chart-title { margin: 14px 0 6px; font-size: 0.85rem; color: var(--muted); }
+    .chart { width: 100%; height: 90px; background: var(--bar-bg); border-radius: 6px; }
+    .chart line { stroke: var(--border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+    .chart polyline { fill: none; stroke-width: 2; stroke-linejoin: round;
+                      vector-effect: non-scaling-stroke; }
+    .legend { display: flex; gap: 12px; margin-top: 6px; font-size: 0.8rem;
+              color: var(--muted); }
+    .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px;
+              margin-right: 4px; }
+    .no-chart { color: var(--muted); font-size: 0.85rem; padding: 8px 0; }
   </style>
 </head>
 <body>
@@ -34,6 +45,14 @@
   <div id="servers"></div>
 
   <script>
+    const HISTORY_MINUTES = 60;
+    const SVG_NS = "http://www.w3.org/2000/svg";
+    const SERIES = [
+      { key: "cpu_percent", label: "CPU", color: "var(--cpu)" },
+      { key: "memory_percent", label: "Memory", color: "var(--mem)" },
+      { key: "disk_percent", label: "Disk", color: "var(--disk)" },
+    ];
+
     function formatUptime(seconds) {
       const d = Math.floor(seconds / 86400);
       const h = Math.floor((seconds % 86400) / 3600);
@@ -70,7 +89,68 @@
       return wrap;
     }
 
-    function makeCard(server) {
+    function makeChart(points) {
+      const wrap = document.createElement("div");
+      const title = document.createElement("div");
+      title.className = "chart-title";
+      title.textContent = "Last " + HISTORY_MINUTES + " minutes";
+      wrap.append(title);
+
+      if (points.length < 2) {
+        const note = document.createElement("div");
+        note.className = "no-chart";
+        note.textContent = "Not enough history yet.";
+        wrap.append(note);
+        return wrap;
+      }
+
+      const width = 300, height = 100;
+      const end = Date.now();
+      const start = end - HISTORY_MINUTES * 60 * 1000;
+      const svg = document.createElementNS(SVG_NS, "svg");
+      svg.setAttribute("class", "chart");
+      svg.setAttribute("viewBox", "0 0 " + width + " " + height);
+      svg.setAttribute("preserveAspectRatio", "none");
+
+      for (const level of [25, 50, 75]) {
+        const line = document.createElementNS(SVG_NS, "line");
+        const y = height - (level / 100) * height;
+        line.setAttribute("x1", 0);
+        line.setAttribute("x2", width);
+        line.setAttribute("y1", y);
+        line.setAttribute("y2", y);
+        svg.append(line);
+      }
+
+      for (const series of SERIES) {
+        const coords = points.map(function (p) {
+          const t = new Date(p.received_at).getTime();
+          const x = ((t - start) / (end - start)) * width;
+          const y = height - (Math.min(100, Math.max(0, p[series.key])) / 100) * height;
+          return x.toFixed(1) + "," + y.toFixed(1);
+        });
+        const poly = document.createElementNS(SVG_NS, "polyline");
+        poly.setAttribute("points", coords.join(" "));
+        poly.style.stroke = series.color;
+        svg.append(poly);
+      }
+      wrap.append(svg);
+
+      const legend = document.createElement("div");
+      legend.className = "legend";
+      for (const series of SERIES) {
+        const item = document.createElement("span");
+        const swatch = document.createElement("span");
+        swatch.className = "swatch";
+        swatch.style.background = series.color;
+        item.append(swatch, series.label);
+        legend.append(item);
+      }
+      wrap.append(legend);
+      return wrap;
+    }
+
+    function makeCard(server, history) {
       const card = document.createElement("div");
       card.className = "card";
       const title = document.createElement("h2");
@@ -87,7 +167,19 @@
       contact.className = "meta";
       contact.textContent = "Last contact: " + formatAge(server.received_at);
       card.append(uptime, contact);
+      card.append(makeChart(history));
       return card;
+    }
+
+    async function fetchHistory(serverName) {
+      try {
+        const url = "/servers/" + encodeURIComponent(serverName)
+          + "/history?minutes=" + HISTORY_MINUTES;
+        const response = await fetch(url);
+        return response.ok ? await response.json() : [];
+      } catch (error) {
+        return [];
+      }
     }
 
     async function refresh() {
@@ -97,7 +189,12 @@
         const response = await fetch("/servers");
         if (!response.ok) throw new Error("HTTP " + response.status);
         const servers = await response.json();
-        container.replaceChildren(...servers.map(makeCard));
+        const histories = await Promise.all(
+          servers.map(function (s) { return fetchHistory(s.server_name); })
+        );
+        container.replaceChildren(
+          ...servers.map(function (s, i) { return makeCard(s, histories[i]); })
+        );
         if (servers.length === 0) {
           status.textContent = "No readings yet. Start an agent to see a server here.";
         } else {

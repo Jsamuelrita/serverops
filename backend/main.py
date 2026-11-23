@@ -1,20 +1,24 @@
+import math
 import os
 import secrets
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Security
+from fastapi import Depends, FastAPI, HTTPException, Query, Security
 from fastapi.responses import FileResponse
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 
 from database import (
+    get_history,
     get_latest_per_server,
     get_latest_reading,
     init_db,
     save_reading,
 )
+
+MAX_HISTORY_POINTS = 500
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -75,3 +79,12 @@ def latest_reading(server_name: str):
     if row is None:
         raise HTTPException(status_code=404, detail="No readings for this server")
     return row
+
+@app.get("/servers/{server_name}/history")
+def history(server_name: str, minutes: int = Query(60, ge=1, le=1440)):
+    since = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
+    rows = get_history(server_name, since)
+    if len(rows) > MAX_HISTORY_POINTS:
+        step = math.ceil(len(rows) / MAX_HISTORY_POINTS)
+        rows = rows[::step]
+    return rows

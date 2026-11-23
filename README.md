@@ -70,7 +70,8 @@ Early development.
 - Milestone 2.2 (Storage and tests): complete. Readings are saved in SQLite, `GET /servers/{server_name}/latest` returns the newest one, and the first automated tests run with pytest.
 - Milestoner 2.3 the agent sends real readings from the VM to the backend.
 - Milestone 2.4 (Dashboard): complete. A web page at `http://127.0.0.1:8000/` shows each server's CPU, memory, disk, uptime, and last-contact time, refreshing every 5 seconds. Milestone 2 is complete.
-- Next: Milestone 3, history, charts, alerts, and missing-report detection.
+- Milestone 3.1 (History and chart): complete. `GET /servers/{server_name}/history` returns recent readings, and each dashboard card shows a 60-minute line chart of CPU, memory, and disk.
+- Next: 3.2 offline detection.
 
 ## Run the backend (Windows)
 

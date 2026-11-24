@@ -5,6 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ServerOps Dashboard</title>
   <style>
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 10px;
+             font-size: 0.75rem; font-weight: 600; margin-left: 8px;
+             vertical-align: middle; border: 1px solid; }
+    .badge.online { color: var(--mem); }
+    .badge.offline { color: #e5484d; }
+    .card.offline { opacity: 0.8; border-color: #e5484d; }
+
     :root { --bg: #f4f5f7; --card: #ffffff; --text: #1d2330; --muted: #667085;
             --bar-bg: #e4e7ec; --bar: #2f6fed; --border: #d8dce3;
             --cpu: #2f6fed; --mem: #12a150; --disk: #d9822b; }
@@ -155,6 +162,11 @@
       card.className = "card";
       const title = document.createElement("h2");
       title.textContent = server.server_name;
+      const badge = document.createElement("span");
+      badge.className = "badge " + server.status;
+      badge.textContent = server.status === "online" ? "Online" : "Offline";
+      title.append(badge);
+      if (server.status === "offline") card.classList.add("offline");
       card.append(title);
       card.append(makeMetric("CPU", server.cpu_percent));
       card.append(makeMetric("Memory", server.memory_percent));
@@ -198,7 +210,11 @@
         if (servers.length === 0) {
           status.textContent = "No readings yet. Start an agent to see a server here.";
         } else {
-          status.textContent = "Updated " + new Date().toLocaleTimeString()
+            const offline = servers.filter(function (s) {
+            return s.status === "offline";
+          }).length;
+          status.textContent = (servers.length - offline) + " online, "
+            + offline + " offline. Updated " + new Date().toLocaleTimeString()
             + " (refreshes every 5 seconds)";
         }
       } catch (error) {

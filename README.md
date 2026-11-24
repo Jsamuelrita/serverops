@@ -71,7 +71,8 @@ Early development.
 - Milestoner 2.3 the agent sends real readings from the VM to the backend.
 - Milestone 2.4 (Dashboard): complete. A web page at `http://127.0.0.1:8000/` shows each server's CPU, memory, disk, uptime, and last-contact time, refreshing every 5 seconds. Milestone 2 is complete.
 - Milestone 3.1 (History and chart): complete. `GET /servers/{server_name}/history` returns recent readings, and each dashboard card shows a 60-minute line chart of CPU, memory, and disk.
-- Next: 3.2 offline detection.
+- Milestone 3.2 (Offline detection): complete. The backend marks a server offline when it has not reported for 30 seconds (configurable with `SERVEROPS_OFFLINE_SECONDS`), and the dashboard shows an Online/Offline badge.
+- Next: 3.3 configurable alert thresholds with active and resolved alerts.
 
 ## Run the backend (Windows)
 

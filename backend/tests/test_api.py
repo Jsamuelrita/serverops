@@ -150,3 +150,40 @@ def test_history_for_unknown_server_is_empty(client):
 def test_history_rejects_invalid_window(client):
     assert client.get("/servers/serverops-lab/history?minutes=0").status_code == 422
     assert client.get("/servers/serverops-lab/history?minutes=99999").status_code == 422
+
+
+
+def test_recent_reading_is_online(client):
+    client.post("/readings", json=VALID)
+    server = client.get("/servers").json()[0]
+    assert server["status"] == "online"
+
+
+def test_old_reading_is_offline(client):
+    from datetime import datetime, timedelta, timezone
+
+    from database import save_reading
+
+    old = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    save_reading(VALID, old)
+    server = client.get("/servers").json()[0]
+    assert server["status"] == "offline"
+    assert server["age_seconds"] >= 300
+
+
+def test_offline_threshold_is_configurable(client, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from database import save_reading
+
+    old = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat()
+    save_reading(VALID, old)
+    assert client.get("/servers").json()[0]["status"] == "offline"
+    monkeypatch.setenv("SERVEROPS_OFFLINE_SECONDS", "120")
+    assert client.get("/servers").json()[0]["status"] == "online"
+
+
+def test_latest_endpoint_includes_status(client):
+    client.post("/readings", json=VALID)
+    body = client.get("/servers/serverops-lab/latest").json()
+    assert body["status"] == "online"

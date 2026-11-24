@@ -20,6 +20,23 @@ from database import (
 
 MAX_HISTORY_POINTS = 500
 
+DEFAULT_OFFLINE_SECONDS = 30
+
+
+def offline_threshold() -> int:
+    try:
+        value = int(os.environ.get("SERVEROPS_OFFLINE_SECONDS", DEFAULT_OFFLINE_SECONDS))
+    except ValueError:
+        return DEFAULT_OFFLINE_SECONDS
+    return value if value > 0 else DEFAULT_OFFLINE_SECONDS
+
+
+def with_status(row: dict) -> dict:
+    received = datetime.fromisoformat(row["received_at"])
+    age = max(0, int((datetime.now(timezone.utc) - received).total_seconds()))
+    status = "offline" if age > offline_threshold() else "online"
+    return {**row, "age_seconds": age, "status": status}
+
 STATIC_DIR = Path(__file__).parent / "static"
 
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
@@ -70,7 +87,7 @@ def receive_reading(reading: Reading):
 
 @app.get("/servers")
 def list_servers():
-    return get_latest_per_server()
+    return [with_status(row) for row in get_latest_per_server()]
 
 
 @app.get("/servers/{server_name}/latest")
@@ -78,7 +95,7 @@ def latest_reading(server_name: str):
     row = get_latest_reading(server_name)
     if row is None:
         raise HTTPException(status_code=404, detail="No readings for this server")
-    return row
+    return with_status(row)
 
 @app.get("/servers/{server_name}/history")
 def history(server_name: str, minutes: int = Query(60, ge=1, le=1440)):

@@ -187,3 +187,81 @@ def test_latest_endpoint_includes_status(client):
     client.post("/readings", json=VALID)
     body = client.get("/servers/serverops-lab/latest").json()
     assert body["status"] == "online"
+
+
+
+
+def post_cpu(client, *values):
+    for value in values:
+        response = client.post("/readings", json={**VALID, "cpu_percent": value})
+        assert response.status_code == 201
+
+
+def test_default_alert_rules(client):
+    rules = client.get("/alert-rules").json()
+    assert [r["metric"] for r in rules] == [
+        "cpu_percent", "disk_percent", "memory_percent"
+    ]
+    assert all(r["threshold"] == 90.0 and r["consecutive"] == 3 for r in rules)
+
+
+def test_single_spike_does_not_open_alert(client):
+    post_cpu(client, 95, 10, 10, 95, 10)
+    assert client.get("/alerts").json() == []
+
+
+def test_sustained_breach_opens_one_alert(client):
+    post_cpu(client, 95, 95, 95, 95, 95)
+    alerts = client.get("/alerts?status=active").json()
+    assert len(alerts) == 1
+    assert alerts[0]["metric"] == "cpu_percent"
+    assert alerts[0]["server_name"] == "serverops-lab"
+    assert alerts[0]["resolved_at"] is None
+
+
+def test_alert_peak_is_tracked(client):
+    post_cpu(client, 95, 95, 95, 99)
+    assert client.get("/alerts").json()[0]["peak_value"] == 99
+
+
+def test_alert_resolves_after_recovery(client):
+    post_cpu(client, 95, 95, 95)
+    post_cpu(client, 10)
+    assert client.get("/alerts").json()[0]["status"] == "active"
+    post_cpu(client, 10, 10)
+    alert = client.get("/alerts").json()[0]
+    assert alert["status"] == "resolved"
+    assert alert["resolved_at"] is not None
+
+
+def test_rule_update_requires_token(anon_client):
+    response = anon_client.put(
+        "/alert-rules/cpu_percent", json={"threshold": 50, "consecutive": 2}
+    )
+    assert response.status_code == 401
+
+
+def test_updated_rule_changes_alerting(client):
+    response = client.put(
+        "/alert-rules/cpu_percent", json={"threshold": 50, "consecutive": 2}
+    )
+    assert response.status_code == 200
+    post_cpu(client, 60, 60)
+    assert len(client.get("/alerts?status=active").json()) == 1
+
+
+def test_invalid_rule_update_is_rejected(client):
+    too_high = {"threshold": 150, "consecutive": 2}
+    zero_count = {"threshold": 50, "consecutive": 0}
+    assert client.put("/alert-rules/cpu_percent", json=too_high).status_code == 422
+    assert client.put("/alert-rules/cpu_percent", json=zero_count).status_code == 422
+    unknown = {"threshold": 50, "consecutive": 2}
+    assert client.put("/alert-rules/nonsense", json=unknown).status_code == 404
+
+
+def test_alerts_can_be_filtered_by_status(client):
+    post_cpu(client, 95, 95, 95, 10, 10, 10, 95, 95, 95)
+    assert len(client.get("/alerts").json()) == 2
+    assert len(client.get("/alerts?status=active").json()) == 1
+    assert len(client.get("/alerts?status=resolved").json()) == 1
+    assert client.get("/alerts?status=bogus").status_code == 422   

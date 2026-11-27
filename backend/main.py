@@ -11,11 +11,16 @@ from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 
 from database import (
+    evaluate_alerts,
     get_history,
     get_latest_per_server,
     get_latest_reading,
+    get_rules,
+    init_alerts_db,
     init_db,
+    list_alerts,
     save_reading,
+    update_rule,
 )
 
 MAX_HISTORY_POINTS = 500
@@ -53,6 +58,7 @@ def require_token(key: str | None = Security(api_key_header)):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    init_alerts_db()
     yield
 
 
@@ -82,6 +88,7 @@ def health():
 def receive_reading(reading: Reading):
     received_at = datetime.now(timezone.utc).isoformat()
     reading_id = save_reading(reading.model_dump(), received_at)
+    evaluate_alerts(reading.server_name, received_at)
     return {"id": reading_id, "received_at": received_at, "reading": reading}
 
 
@@ -105,3 +112,29 @@ def history(server_name: str, minutes: int = Query(60, ge=1, le=1440)):
         step = math.ceil(len(rows) / MAX_HISTORY_POINTS)
         rows = rows[::step]
     return rows
+
+
+
+class RuleUpdate(BaseModel):
+    threshold: float = Field(gt=0, le=100)
+    consecutive: int = Field(ge=1, le=100)
+
+
+@app.get("/alert-rules")
+def alert_rules():
+    return get_rules()
+
+
+@app.put("/alert-rules/{metric}", dependencies=[Depends(require_token)])
+def change_alert_rule(metric: str, rule: RuleUpdate):
+    if not update_rule(metric, rule.threshold, rule.consecutive):
+        raise HTTPException(status_code=404, detail="Unknown metric")
+    return {"metric": metric, **rule.model_dump()}
+
+
+@app.get("/alerts")
+def alerts(
+    status: str | None = Query(None, pattern="^(active|resolved)$"),
+    limit: int = Query(100, ge=1, le=500),
+):
+    return list_alerts(status, limit)

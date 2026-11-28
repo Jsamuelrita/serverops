@@ -1,3 +1,4 @@
+import json
 import os
 import sqlite3
 from contextlib import closing
@@ -29,20 +30,23 @@ def init_db():
             )
             """
         )
+        columns = [row["name"] for row in conn.execute("PRAGMA table_info(readings)")]
+        if "services" not in columns:
+            conn.execute("ALTER TABLE readings ADD COLUMN services TEXT")
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_readings_server "
             "ON readings (server_name, id)"
         )
         conn.commit()
 
-
 def save_reading(reading: dict, received_at: str) -> int:
+    services = reading.get("services")
     with closing(get_connection()) as conn:
         cursor = conn.execute(
             """
             INSERT INTO readings (server_name, received_at, cpu_percent,
-                memory_percent, disk_percent, uptime_seconds, cpu_count)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                memory_percent, disk_percent, uptime_seconds, cpu_count, services)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 reading["server_name"],
@@ -52,6 +56,7 @@ def save_reading(reading: dict, received_at: str) -> int:
                 reading["disk_percent"],
                 reading["uptime_seconds"],
                 reading["cpu_count"],
+                json.dumps(services) if services else None,
             ),
         )
         conn.commit()
@@ -222,3 +227,44 @@ def list_alerts(status: str | None = None, limit: int = 100):
                 "SELECT * FROM alerts ORDER BY id DESC LIMIT ?", (limit,)
             ).fetchall()
         return [dict(row) for row in rows]
+
+    
+
+SERVICE_CONSECUTIVE = 2
+
+
+def evaluate_service_alerts(server_name: str, now: str):
+    with closing(get_connection()) as conn:
+        recent = conn.execute(
+            "SELECT services FROM readings WHERE server_name = ? "
+            "ORDER BY id DESC LIMIT ?",
+            (server_name, SERVICE_CONSECUTIVE),
+        ).fetchall()
+        if len(recent) < SERVICE_CONSECUTIVE:
+            return
+        states = [json.loads(r["services"]) if r["services"] else {} for r in recent]
+        for name in states[0]:
+            values = [s.get(name) for s in states]
+            if any(v is None for v in values):
+                continue
+            metric = "service:" + name
+            active = conn.execute(
+                "SELECT id FROM alerts "
+                "WHERE server_name = ? AND metric = ? AND status = 'active'",
+                (server_name, metric),
+            ).fetchone()
+            if all(v != "active" for v in values):
+                if active is None:
+                    conn.execute(
+                        "INSERT INTO alerts (server_name, metric, status, "
+                        "threshold, peak_value, opened_at) "
+                        "VALUES (?, ?, 'active', 0, 0, ?)",
+                        (server_name, metric, now),
+                    )
+            elif active is not None and all(v == "active" for v in values):
+                conn.execute(
+                    "UPDATE alerts SET status = 'resolved', resolved_at = ? "
+                    "WHERE id = ?",
+                    (now, active["id"]),
+                )
+        conn.commit()

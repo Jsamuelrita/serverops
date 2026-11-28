@@ -1,5 +1,7 @@
+import json
 import math
 import os
+import re
 import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -8,10 +10,11 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Query, Security
 from fastapi.responses import FileResponse
 from fastapi.security import APIKeyHeader
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from database import (
     evaluate_alerts,
+    evaluate_service_alerts,
     get_history,
     get_latest_per_server,
     get_latest_reading,
@@ -40,7 +43,8 @@ def with_status(row: dict) -> dict:
     received = datetime.fromisoformat(row["received_at"])
     age = max(0, int((datetime.now(timezone.utc) - received).total_seconds()))
     status = "offline" if age > offline_threshold() else "online"
-    return {**row, "age_seconds": age, "status": status}
+    services = json.loads(row["services"]) if row.get("services") else {}
+    return {**row, "services": services, "age_seconds": age, "status": status}
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -65,6 +69,10 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="ServerOps Backend", lifespan=lifespan)
 
 
+SERVICE_NAME = re.compile(r"[A-Za-z0-9@._:-]{1,64}")
+SERVICE_STATE = re.compile(r"[a-z-]{1,32}")
+
+
 class Reading(BaseModel):
     server_name: str = Field(min_length=1, max_length=100)
     cpu_percent: float = Field(ge=0, le=100)
@@ -72,6 +80,17 @@ class Reading(BaseModel):
     disk_percent: float = Field(ge=0, le=100)
     uptime_seconds: int = Field(ge=0)
     cpu_count: int = Field(ge=1)
+    services: dict[str, str] | None = Field(default=None, max_length=10)
+
+    @field_validator("services")
+    @classmethod
+    def check_services(cls, value):
+        if value is None:
+            return value
+        for name, state in value.items():
+            if not SERVICE_NAME.fullmatch(name) or not SERVICE_STATE.fullmatch(state):
+                raise ValueError("invalid service name or state")
+        return value
 
 
 @app.get("/", include_in_schema=False)
@@ -89,6 +108,7 @@ def receive_reading(reading: Reading):
     received_at = datetime.now(timezone.utc).isoformat()
     reading_id = save_reading(reading.model_dump(), received_at)
     evaluate_alerts(reading.server_name, received_at)
+    evaluate_service_alerts(reading.server_name, received_at)
     return {"id": reading_id, "received_at": received_at, "reading": reading}
 
 

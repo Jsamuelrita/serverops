@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 import time
 import urllib.error
@@ -19,6 +20,16 @@ def collect_metrics():
         "cpu_count": psutil.cpu_count(),
     }
 
+
+def check_service(name):
+    try:
+        result = subprocess.run(
+            ["systemctl", "is-active", name],
+            capture_output=True, text=True, timeout=5,
+        )
+        return result.stdout.strip() or "unknown"
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
 
 def load_config():
     try:
@@ -51,6 +62,9 @@ def main():
     print(f"Sending readings for {config['server_name']} to {config['backend_url']}")
     while True:
         metrics = collect_metrics()
+        services = {name: check_service(name) for name in config.get("services", [])}
+        if services:
+            metrics["services"] = services
         now = time.strftime("%H:%M:%S")
         try:
             status = send_reading(config, metrics)

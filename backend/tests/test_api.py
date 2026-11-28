@@ -265,3 +265,50 @@ def test_alerts_can_be_filtered_by_status(client):
     assert len(client.get("/alerts?status=active").json()) == 1
     assert len(client.get("/alerts?status=resolved").json()) == 1
     assert client.get("/alerts?status=bogus").status_code == 422   
+
+
+
+
+def post_services(client, *states):
+    for state in states:
+        response = client.post(
+            "/readings", json={**VALID, "services": {"cron": state}}
+        )
+        assert response.status_code == 201
+
+
+def test_services_are_stored_and_returned(client):
+    post_services(client, "active")
+    body = client.get("/servers/serverops-lab/latest").json()
+    assert body["services"] == {"cron": "active"}
+
+
+def test_reading_without_services_still_works(client):
+    client.post("/readings", json=VALID)
+    assert client.get("/servers/serverops-lab/latest").json()["services"] == {}
+
+
+def test_invalid_services_are_rejected(client):
+    bad_name = {**VALID, "services": {"bad name!": "active"}}
+    assert client.post("/readings", json=bad_name).status_code == 422
+    too_many = {**VALID, "services": {f"svc{i}": "active" for i in range(11)}}
+    assert client.post("/readings", json=too_many).status_code == 422
+
+
+def test_service_down_opens_alert(client):
+    post_services(client, "active", "inactive", "inactive")
+    alerts = client.get("/alerts?status=active").json()
+    assert [a["metric"] for a in alerts] == ["service:cron"]
+
+
+def test_single_failed_service_check_does_not_alert(client):
+    post_services(client, "active", "inactive", "active")
+    assert client.get("/alerts").json() == []
+
+
+def test_service_alert_resolves_when_service_returns(client):
+    post_services(client, "inactive", "inactive")
+    post_services(client, "active")
+    assert client.get("/alerts").json()[0]["status"] == "active"
+    post_services(client, "active")
+    assert client.get("/alerts").json()[0]["status"] == "resolved"

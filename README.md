@@ -48,7 +48,7 @@ All chosen tools are free and open source.
 
 - [x] 1. Set up the Linux lab and collect system readings.
 - [X] 2. Send, store, and display readings.
-- [ ] 3. Add history, charts, alerts, and missing-report detection.
+- [x] 3. Add history, charts, alerts, and missing-report detection.
 - [ ] 4. Add login, permissions, and reliability tests.
 - [ ] 5. Polish, document, and demonstrate the application.
 
@@ -73,7 +73,8 @@ Early development.
 - Milestone 3.1 (History and chart): complete. `GET /servers/{server_name}/history` returns recent readings, and each dashboard card shows a 60-minute line chart of CPU, memory, and disk.
 - Milestone 3.2 (Offline detection): complete. The backend marks a server offline when it has not reported for 30 seconds (configurable with `SERVEROPS_OFFLINE_SECONDS`), and the dashboard shows an Online/Offline badge.
 - Milestone 3.3 (Alerts): complete. Per-metric alert rules (default 90% for 3 consecutive readings) are stored in the database and can be changed with `PUT /alert-rules/{metric}`. Alerts open when a metric stays above its threshold, resolve when it recovers, and are listed by `GET /alerts`.
-- Next: 3.4 show alerts on the dashboard and record the stop-a-service demonstration.
+- Milestone 3.4 (Alerts on the dashboard and service checks): complete. The agent reports the status of configured systemd services, a service that is not active for 2 consecutive readings opens an alert, and the dashboard shows active alerts and recently resolved alerts. Milestone 3 is complete.
+- Next: Milestone 4, login, administrator and viewer roles, credential handling, and more reliability tests.
 
 ## Run the backend (Windows)
 

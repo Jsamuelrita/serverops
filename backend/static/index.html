@@ -5,6 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ServerOps Dashboard</title>
   <style>
+    .banner { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px;
+              border: 1px solid; font-size: 0.9rem; font-weight: 600; }
+    .banner.ok { color: var(--mem); }
+    .banner.bad { color: #e5484d; background: var(--card); }
+    .banner ul { margin: 6px 0 0; padding-left: 18px; color: var(--text);
+                 font-weight: 400; }
+    .history { margin-bottom: 20px; font-size: 0.85rem; color: var(--muted); }
+    .history h3 { margin: 0 0 6px; font-size: 0.9rem; }
+    .history ul { margin: 0; padding-left: 18px; }
+
     .badge { display: inline-block; padding: 2px 8px; border-radius: 10px;
              font-size: 0.75rem; font-weight: 600; margin-left: 8px;
              vertical-align: middle; border: 1px solid; }
@@ -49,6 +59,7 @@
 <body>
   <h1>ServerOps</h1>
   <div id="status">Loading...</div>
+  <div id="alerts"></div>
   <div id="servers"></div>
 
   <script>
@@ -179,8 +190,82 @@
       contact.className = "meta";
       contact.textContent = "Last contact: " + formatAge(server.received_at);
       card.append(uptime, contact);
+      const serviceNames = Object.keys(server.services || {});
+      if (serviceNames.length > 0) {
+        const svc = document.createElement("div");
+        svc.className = "meta";
+        svc.textContent = "Services: " + serviceNames.map(function (n) {
+          return n + " " + server.services[n];
+        }).join(", ");
+        card.append(svc);
+      }
       card.append(makeChart(history));
       return card;
+    }
+
+        const METRIC_LABELS = {
+      cpu_percent: "CPU", memory_percent: "Memory", disk_percent: "Disk",
+    };
+
+    function describeAlert(a) {
+      if (a.metric.startsWith("service:")) {
+        return a.server_name + ": service " + a.metric.slice(8) + " is not running";
+      }
+      return a.server_name + ": " + (METRIC_LABELS[a.metric] || a.metric)
+        + " above " + a.threshold + "% (peak " + a.peak_value.toFixed(1) + "%)";
+    }
+
+    function formatTime(iso) {
+      return new Date(iso).toLocaleString();
+    }
+
+    function listOf(items, text) {
+      const ul = document.createElement("ul");
+      for (const item of items) {
+        const li = document.createElement("li");
+        li.textContent = text(item);
+        ul.append(li);
+      }
+      return ul;
+    }
+
+    async function renderAlerts() {
+      const box = document.getElementById("alerts");
+      let active, resolved;
+      try {
+        const responses = await Promise.all([
+          fetch("/alerts?status=active"),
+          fetch("/alerts?status=resolved&limit=10"),
+        ]);
+        if (!responses.every(function (r) { return r.ok; })) return;
+        [active, resolved] = await Promise.all(
+          responses.map(function (r) { return r.json(); })
+        );
+      } catch (error) {
+        return;
+      }
+      const banner = document.createElement("div");
+      banner.className = "banner " + (active.length ? "bad" : "ok");
+      banner.textContent = active.length
+        ? active.length + " active alert" + (active.length === 1 ? "" : "s")
+        : "No active alerts";
+      if (active.length) {
+        banner.append(listOf(active, function (a) {
+          return describeAlert(a) + " (since " + formatTime(a.opened_at) + ")";
+        }));
+      }
+      box.replaceChildren(banner);
+      if (resolved.length) {
+        const history = document.createElement("div");
+        history.className = "history";
+        const heading = document.createElement("h3");
+        heading.textContent = "Recently resolved";
+        history.append(heading, listOf(resolved, function (a) {
+          return describeAlert(a) + " (" + formatTime(a.opened_at)
+            + " to " + formatTime(a.resolved_at) + ")";
+        }));
+        box.append(history);
+      }
     }
 
     async function fetchHistory(serverName) {
@@ -207,6 +292,7 @@
         container.replaceChildren(
           ...servers.map(function (s, i) { return makeCard(s, histories[i]); })
         );
+        await renderAlerts();
         if (servers.length === 0) {
           status.textContent = "No readings yet. Start an agent to see a server here.";
         } else {

@@ -1,3 +1,8 @@
+import hashlib
+import hmac
+import re
+import secrets
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import sqlite3
@@ -267,4 +272,132 @@ def evaluate_service_alerts(server_name: str, now: str):
                     "WHERE id = ?",
                     (now, active["id"]),
                 )
+        conn.commit()
+
+
+
+
+SCRYPT_N = 2**14
+SCRYPT_R = 8
+SCRYPT_P = 1
+MIN_PASSWORD_LENGTH = 12
+USERNAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]{3,64}")
+ROLES = ("admin", "viewer")
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(
+        password.encode(), salt=salt, n=SCRYPT_N, r=SCRYPT_R, p=SCRYPT_P, dklen=32
+    )
+    return f"scrypt${SCRYPT_N}${SCRYPT_R}${SCRYPT_P}${salt.hex()}${digest.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        scheme, n, r, p, salt_hex, hash_hex = stored.split("$")
+        if scheme != "scrypt":
+            return False
+        digest = hashlib.scrypt(
+            password.encode(), salt=bytes.fromhex(salt_hex),
+            n=int(n), r=int(r), p=int(p), dklen=32,
+        )
+        return hmac.compare_digest(digest, bytes.fromhex(hash_hex))
+    except ValueError:
+        return False
+
+
+DUMMY_HASH = hash_password("dummy-password-used-for-timing")
+
+
+def init_auth_db():
+    with closing(get_connection()) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                role TEXT NOT NULL CHECK (role IN ('admin', 'viewer')),
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS sessions (
+                token_hash TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.commit()
+
+
+def create_user(username: str, password: str, role: str) -> int:
+    if not USERNAME_PATTERN.fullmatch(username):
+        raise ValueError("Username must be 3-64 characters: letters, digits, _ . -")
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise ValueError(f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
+    if role not in ROLES:
+        raise ValueError("Role must be admin or viewer")
+    with closing(get_connection()) as conn:
+        cursor = conn.execute(
+            "INSERT INTO users (username, password_hash, role, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            (username, hash_password(password), role,
+             datetime.now(timezone.utc).isoformat()),
+        )
+        conn.commit()
+        return cursor.lastrowid
+
+
+def authenticate(username: str, password: str):
+    with closing(get_connection()) as conn:
+        row = conn.execute(
+            "SELECT id, username, role, password_hash FROM users WHERE username = ?",
+            (username,),
+        ).fetchone()
+    stored = row["password_hash"] if row else DUMMY_HASH
+    valid = verify_password(password, stored)
+    if row is None or not valid:
+        return None
+    return {"id": row["id"], "username": row["username"], "role": row["role"]}
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def create_session(user_id: int, hours: float) -> str:
+    token = secrets.token_urlsafe(32)
+    now = datetime.now(timezone.utc)
+    with closing(get_connection()) as conn:
+        conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now.isoformat(),))
+        conn.execute(
+            "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) "
+            "VALUES (?, ?, ?, ?)",
+            (_token_hash(token), user_id, now.isoformat(),
+             (now + timedelta(hours=hours)).isoformat()),
+        )
+        conn.commit()
+    return token
+
+
+def get_session_user(token: str):
+    with closing(get_connection()) as conn:
+        row = conn.execute(
+            "SELECT u.id, u.username, u.role FROM sessions s "
+            "JOIN users u ON u.id = s.user_id "
+            "WHERE s.token_hash = ? AND s.expires_at > ?",
+            (_token_hash(token), datetime.now(timezone.utc).isoformat()),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def delete_session(token: str):
+    with closing(get_connection()) as conn:
+        conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_token_hash(token),))
         conn.commit()

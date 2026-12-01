@@ -312,3 +312,110 @@ def test_service_alert_resolves_when_service_returns(client):
     assert client.get("/alerts").json()[0]["status"] == "active"
     post_services(client, "active")
     assert client.get("/alerts").json()[0]["status"] == "resolved"
+
+
+
+
+PASSWORD = "correct horse battery"
+
+
+def make_user(role="viewer"):
+    from database import create_user
+
+    return create_user("alice", PASSWORD, role)
+
+
+def log_in(client):
+    return client.post("/login", json={"username": "alice", "password": PASSWORD})
+
+
+def test_dashboard_redirects_to_login_without_session(anon_client):
+    response = anon_client.get("/", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+
+
+def test_login_page_is_public(anon_client):
+    assert anon_client.get("/login").status_code == 200
+
+
+def test_correct_login_sets_cookie_and_opens_dashboard(anon_client):
+    make_user()
+    response = log_in(anon_client)
+    assert response.status_code == 200
+    assert response.json() == {"username": "alice", "role": "viewer"}
+    cookie = response.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=strict" in cookie
+    page = anon_client.get("/")
+    assert page.status_code == 200
+    assert "Log out" in page.text
+
+
+def test_wrong_password_is_rejected(anon_client):
+    make_user()
+    response = anon_client.post(
+        "/login", json={"username": "alice", "password": "not the password"}
+    )
+    assert response.status_code == 401
+    assert "set-cookie" not in response.headers
+    assert anon_client.get("/", follow_redirects=False).status_code == 303
+
+
+def test_unknown_user_is_rejected(anon_client):
+    response = anon_client.post(
+        "/login", json={"username": "nobody", "password": PASSWORD}
+    )
+    assert response.status_code == 401
+
+
+def test_logout_ends_session(anon_client):
+    make_user()
+    log_in(anon_client)
+    assert anon_client.get("/", follow_redirects=False).status_code == 200
+    assert anon_client.post("/logout").status_code == 200
+    assert anon_client.get("/", follow_redirects=False).status_code == 303
+
+
+def test_me_requires_login(anon_client):
+    assert anon_client.get("/me").status_code == 401
+    make_user("admin")
+    log_in(anon_client)
+    assert anon_client.get("/me").json() == {"username": "alice", "role": "admin"}
+
+
+def test_passwords_are_stored_hashed(anon_client):
+    from database import get_connection
+
+    make_user()
+    conn = get_connection()
+    stored = conn.execute("SELECT password_hash FROM users").fetchone()[0]
+    conn.close()
+    assert stored.startswith("scrypt$")
+    assert PASSWORD not in stored
+
+
+def test_duplicate_username_is_rejected(anon_client):
+    import sqlite3
+
+    make_user()
+    with pytest.raises(sqlite3.IntegrityError):
+        make_user()
+
+
+def test_expired_session_is_rejected(anon_client):
+    from database import create_session
+
+    token = create_session(make_user(), -1)
+    anon_client.cookies.set("serverops_session", token)
+    assert anon_client.get("/", follow_redirects=False).status_code == 303
+
+
+def test_weak_password_bad_username_and_bad_role_are_rejected(anon_client):
+    from database import create_user
+
+    with pytest.raises(ValueError):
+        create_user("alice", "short", "viewer")
+    with pytest.raises(ValueError):
+        create_user("a b!", PASSWORD, "viewer")
+    with pytest.raises(ValueError):
+        create_user("alice", PASSWORD, "root")

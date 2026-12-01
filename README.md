@@ -74,7 +74,8 @@ Early development.
 - Milestone 3.2 (Offline detection): complete. The backend marks a server offline when it has not reported for 30 seconds (configurable with `SERVEROPS_OFFLINE_SECONDS`), and the dashboard shows an Online/Offline badge.
 - Milestone 3.3 (Alerts): complete. Per-metric alert rules (default 90% for 3 consecutive readings) are stored in the database and can be changed with `PUT /alert-rules/{metric}`. Alerts open when a metric stays above its threshold, resolve when it recovers, and are listed by `GET /alerts`.
 - Milestone 3.4 (Alerts on the dashboard and service checks): complete. The agent reports the status of configured systemd services, a service that is not active for 2 consecutive readings opens an alert, and the dashboard shows active alerts and recently resolved alerts. Milestone 3 is complete.
-- Next: Milestone 4, login, administrator and viewer roles, credential handling, and more reliability tests.
+- Milestone 4.1 (Accounts and login): complete. Users are stored with salted scrypt password hashes, sign in on a login page, and receive an HttpOnly session cookie. The dashboard page redirects to login without a session. Read endpoints are still open until 4.2.
+- Next: 4.2 roles and protecting the data endpoints.
 
 ## Run the backend (Windows)
 
@@ -120,3 +121,14 @@ Never commit `config.json` or the token.
 ## View the dashboard
 
 Start the backend, then open http://127.0.0.1:8000/ in a browser.
+
+
+## Create a user
+
+```
+cd backend
+python create_user.py admin --role admin
+python create_user.py viewer1 --role viewer
+```
+
+Passwords are typed at a hidden prompt (at least 12 characters). There is no public registration.

@@ -54,10 +54,19 @@
     .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px;
               margin-right: 4px; }
     .no-chart { color: var(--muted); font-size: 0.85rem; padding: 8px 0; }
+
+    .topbar { display: flex; justify-content: space-between; align-items: baseline; }
+    .userbox { font-size: 0.85rem; color: var(--muted); }
+    .userbox button { margin-left: 8px; padding: 4px 10px; border-radius: 6px;
+                      border: 1px solid var(--border); background: var(--card);
+                      color: var(--text); cursor: pointer; }
   </style>
 </head>
 <body>
-  <h1>ServerOps</h1>
+  <div class="topbar">
+    <h1>ServerOps</h1>
+    <div class="userbox"><span id="whoami"></span><button id="logout">Log out</button></div>
+  </div>
   <div id="status">Loading...</div>
   <div id="alerts"></div>
   <div id="servers"></div>
@@ -308,6 +317,28 @@
       }
     }
 
+      async function checkLogin() {
+      try {
+        const response = await fetch("/me");
+        if (response.status === 401) {
+          window.location = "/login";
+          return;
+        }
+        const me = await response.json();
+        document.getElementById("whoami").textContent =
+          "Signed in as " + me.username + " (" + me.role + ")";
+      } catch (error) {
+        // Backend unreachable: refresh() already reports that.
+      }
+    }
+
+    document.getElementById("logout").addEventListener("click", async function () {
+      await fetch("/logout", { method: "POST" });
+      window.location = "/login";
+    });
+
+    checkLogin();
+    setInterval(checkLogin, 30000);
     refresh();
     setInterval(refresh, 5000);
   </script>

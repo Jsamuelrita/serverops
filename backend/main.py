@@ -7,19 +7,24 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Security
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, Security
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field, field_validator
 
 from database import (
+    authenticate,
+    create_session,
+    delete_session,
     evaluate_alerts,
     evaluate_service_alerts,
     get_history,
     get_latest_per_server,
     get_latest_reading,
     get_rules,
+    get_session_user,
     init_alerts_db,
+    init_auth_db,
     init_db,
     list_alerts,
     save_reading,
@@ -27,6 +32,14 @@ from database import (
 )
 
 MAX_HISTORY_POINTS = 500
+
+SESSION_COOKIE = "serverops_session"
+SESSION_HOURS = 12
+
+
+def current_user(request: Request):
+    token = request.cookies.get(SESSION_COOKIE)
+    return get_session_user(token) if token else None
 
 DEFAULT_OFFLINE_SECONDS = 30
 
@@ -63,6 +76,7 @@ def require_token(key: str | None = Security(api_key_header)):
 async def lifespan(app: FastAPI):
     init_db()
     init_alerts_db()
+    init_auth_db()
     yield
 
 
@@ -94,7 +108,9 @@ class Reading(BaseModel):
 
 
 @app.get("/", include_in_schema=False)
-def dashboard():
+def dashboard(request: Request):
+    if current_user(request) is None:
+        return RedirectResponse("/login", status_code=303)
     return FileResponse(STATIC_DIR / "index.html")
 
 
@@ -158,3 +174,47 @@ def alerts(
     limit: int = Query(100, ge=1, le=500),
 ):
     return list_alerts(status, limit)
+
+
+
+@app.get("/login", include_in_schema=False)
+def login_page():
+    return FileResponse(STATIC_DIR / "login.html")
+
+
+class Login(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=256)
+
+
+@app.post("/login")
+def login(body: Login, response: Response):
+    user = authenticate(body.username, body.password)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+    token = create_session(user["id"], SESSION_HOURS)
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=int(SESSION_HOURS * 3600),
+        httponly=True,
+        samesite="strict",
+    )
+    return {"username": user["username"], "role": user["role"]}
+
+
+@app.post("/logout")
+def logout(request: Request, response: Response):
+    token = request.cookies.get(SESSION_COOKIE)
+    if token:
+        delete_session(token)
+    response.delete_cookie(SESSION_COOKIE)
+    return {"status": "logged out"}
+
+
+@app.get("/me")
+def me(request: Request):
+    user = current_user(request)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Not logged in")
+    return {"username": user["username"], "role": user["role"]}

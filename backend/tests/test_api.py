@@ -21,6 +21,18 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("SERVEROPS_DB", str(tmp_path / "test.db"))
     monkeypatch.setenv("SERVEROPS_TOKEN", TOKEN)
     with TestClient(app, headers=HEADERS) as test_client:
+        make_user("admin")
+        assert log_in(test_client).status_code == 200
+        yield test_client
+
+
+@pytest.fixture
+def viewer_client(tmp_path, monkeypatch):
+    monkeypatch.setenv("SERVEROPS_DB", str(tmp_path / "test.db"))
+    monkeypatch.setenv("SERVEROPS_TOKEN", TOKEN)
+    with TestClient(app) as test_client:
+        make_user("viewer")
+        assert log_in(test_client).status_code == 200
         yield test_client
 
 
@@ -74,16 +86,19 @@ def test_reading_survives_restart(tmp_path, monkeypatch):
     monkeypatch.setenv("SERVEROPS_TOKEN", TOKEN)
     with TestClient(app, headers=HEADERS) as first:
         first.post("/readings", json=VALID)
-    with TestClient(app, headers=HEADERS) as second:
+    with TestClient(app) as second:
+        make_user()
+        log_in(second)
         response = second.get("/servers/serverops-lab/latest")
         assert response.status_code == 200
 
 
 def test_missing_token_is_rejected_and_nothing_is_saved(anon_client):
+    from database import get_latest_reading
+
     response = anon_client.post("/readings", json=VALID)
     assert response.status_code == 401
-    assert anon_client.get("/servers/serverops-lab/latest").status_code == 404
-
+    assert get_latest_reading("serverops-lab") is None
 
 def test_wrong_token_is_rejected(client):
     response = client.post(
@@ -419,3 +434,60 @@ def test_weak_password_bad_username_and_bad_role_are_rejected(anon_client):
         create_user("a b!", PASSWORD, "viewer")
     with pytest.raises(ValueError):
         create_user("alice", PASSWORD, "root")
+
+
+
+
+
+PROTECTED = [
+    "/servers",
+    "/servers/serverops-lab/latest",
+    "/servers/serverops-lab/history",
+    "/alert-rules",
+    "/alerts",
+]
+
+
+@pytest.mark.parametrize("path", PROTECTED)
+def test_read_endpoints_require_login(anon_client, path):
+    assert anon_client.get(path).status_code == 401
+
+
+def test_agent_token_cannot_read_data(anon_client):
+    assert anon_client.get("/servers", headers=HEADERS).status_code == 401
+
+
+def test_viewer_can_read_all_endpoints(viewer_client):
+    viewer_client.post("/readings", json=VALID, headers=HEADERS)
+    for path in PROTECTED:
+        assert viewer_client.get(path).status_code == 200, path
+
+
+def test_viewer_cannot_change_alert_rules(viewer_client):
+    body = {"threshold": 50, "consecutive": 2}
+    response = viewer_client.put("/alert-rules/cpu_percent", json=body, headers=HEADERS)
+    assert response.status_code == 403
+    rules = viewer_client.get("/alert-rules").json()
+    assert all(r["threshold"] == 90.0 for r in rules)
+
+
+def test_agent_token_cannot_change_alert_rules(anon_client):
+    body = {"threshold": 50, "consecutive": 2}
+    response = anon_client.put("/alert-rules/cpu_percent", json=body, headers=HEADERS)
+    assert response.status_code == 401
+
+
+def test_login_session_cannot_post_readings(viewer_client):
+    assert viewer_client.post("/readings", json=VALID).status_code == 401
+
+
+def test_health_is_public(anon_client):
+    assert anon_client.get("/health").status_code == 200
+
+
+def test_expired_session_cannot_read_data(anon_client):
+    from database import create_session
+
+    token = create_session(make_user(), -1)
+    anon_client.cookies.set("serverops_session", token)
+    assert anon_client.get("/servers").status_code == 401

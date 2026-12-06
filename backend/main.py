@@ -41,6 +41,20 @@ def current_user(request: Request):
     token = request.cookies.get(SESSION_COOKIE)
     return get_session_user(token) if token else None
 
+
+
+def require_login(request: Request):
+    user = current_user(request)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Login required")
+    return user
+
+
+def require_admin(user: dict = Depends(require_login)):
+    if user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Administrator role required")
+    return user
+
 DEFAULT_OFFLINE_SECONDS = 30
 
 
@@ -128,19 +142,19 @@ def receive_reading(reading: Reading):
     return {"id": reading_id, "received_at": received_at, "reading": reading}
 
 
-@app.get("/servers")
+@app.get("/servers", dependencies=[Depends(require_login)])
 def list_servers():
     return [with_status(row) for row in get_latest_per_server()]
 
 
-@app.get("/servers/{server_name}/latest")
+@app.get("/servers/{server_name}/latest", dependencies=[Depends(require_login)])
 def latest_reading(server_name: str):
     row = get_latest_reading(server_name)
     if row is None:
         raise HTTPException(status_code=404, detail="No readings for this server")
     return with_status(row)
 
-@app.get("/servers/{server_name}/history")
+@app.get("/servers/{server_name}/history", dependencies=[Depends(require_login)])
 def history(server_name: str, minutes: int = Query(60, ge=1, le=1440)):
     since = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
     rows = get_history(server_name, since)
@@ -156,19 +170,19 @@ class RuleUpdate(BaseModel):
     consecutive: int = Field(ge=1, le=100)
 
 
-@app.get("/alert-rules")
+@app.get("/alert-rules", dependencies=[Depends(require_login)])
 def alert_rules():
     return get_rules()
 
 
-@app.put("/alert-rules/{metric}", dependencies=[Depends(require_token)])
+@app.put("/alert-rules/{metric}", dependencies=[Depends(require_admin)])
 def change_alert_rule(metric: str, rule: RuleUpdate):
     if not update_rule(metric, rule.threshold, rule.consecutive):
         raise HTTPException(status_code=404, detail="Unknown metric")
     return {"metric": metric, **rule.model_dump()}
 
 
-@app.get("/alerts")
+@app.get("/alerts", dependencies=[Depends(require_login)])
 def alerts(
     status: str | None = Query(None, pattern="^(active|resolved)$"),
     limit: int = Query(100, ge=1, le=500),

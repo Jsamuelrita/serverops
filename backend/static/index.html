@@ -293,6 +293,10 @@
       const container = document.getElementById("servers");
       try {
         const response = await fetch("/servers");
+        if (response.status === 401) {
+          window.location = "/login";
+          return;
+        }
         if (!response.ok) throw new Error("HTTP " + response.status);
         const servers = await response.json();
         const histories = await Promise.all(

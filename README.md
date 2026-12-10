@@ -76,7 +76,8 @@ Early development.
 - Milestone 3.4 (Alerts on the dashboard and service checks): complete. The agent reports the status of configured systemd services, a service that is not active for 2 consecutive readings opens an alert, and the dashboard shows active alerts and recently resolved alerts. Milestone 3 is complete.
 - Milestone 4.1 (Accounts and login): complete. Users are stored with salted scrypt password hashes, sign in on a login page, and receive an HttpOnly session cookie. The dashboard page redirects to login without a session. Read endpoints are still open until 4.2.
 - Milestone 4.2 (Roles and protected endpoints): complete. All data endpoints require a login. Viewers can read everything, only administrators can change alert rules, and the agent token can only post readings.
-- Next: 4.3 a separate token for each agent, stored hashed in the database.
+- Milestone 4.3 (Agent credentials): complete. Each server has its own revocable token, created with `manage_tokens.py` and stored only as a hash. A token is valid only for its own server name. The shared token variable was removed.
+- Next: 4.4 reliability: logging, login throttling, a data retention rule, and more tests.
 
 ## Run the backend (Windows)
 
@@ -110,10 +111,14 @@ cp config.example.json config.json   # then edit backend_url and token
 python collect.py
 ```
 
-The backend needs the same token in the `SERVEROPS_TOKEN` environment variable and must listen on the network:
+Create a token for each server on the backend machine (it is shown once):
 
 ```
-$env:SERVEROPS_TOKEN = "token"
+cd backend
+python manage_tokens.py create serverops-lab
+```
+
+Put it in the agent's `config.json`. Revoke a token with `python manage_tokens.py revoke <id>`.
 uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
@@ -140,4 +145,4 @@ Passwords are typed at a hidden prompt (at least 12 characters). There is no pub
 
 - **admin**: view the dashboard and data, change alert rules.
 - **viewer**: view the dashboard and data.
-- **agent token**: send readings with `POST /readings` only.
+- **agent token**: one per server. Sends readings for that server only with `POST /readings`.

@@ -16,22 +16,18 @@ VALID = {
 }
 
 
+def add_agent(server="serverops-lab", token=TOKEN):
+    from database import create_agent_token
+
+    return create_agent_token(server, token)
+
+
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("SERVEROPS_DB", str(tmp_path / "test.db"))
-    monkeypatch.setenv("SERVEROPS_TOKEN", TOKEN)
     with TestClient(app, headers=HEADERS) as test_client:
+        add_agent()
         make_user("admin")
-        assert log_in(test_client).status_code == 200
-        yield test_client
-
-
-@pytest.fixture
-def viewer_client(tmp_path, monkeypatch):
-    monkeypatch.setenv("SERVEROPS_DB", str(tmp_path / "test.db"))
-    monkeypatch.setenv("SERVEROPS_TOKEN", TOKEN)
-    with TestClient(app) as test_client:
-        make_user("viewer")
         assert log_in(test_client).status_code == 200
         yield test_client
 
@@ -39,10 +35,18 @@ def viewer_client(tmp_path, monkeypatch):
 @pytest.fixture
 def anon_client(tmp_path, monkeypatch):
     monkeypatch.setenv("SERVEROPS_DB", str(tmp_path / "test.db"))
-    monkeypatch.setenv("SERVEROPS_TOKEN", TOKEN)
     with TestClient(app) as test_client:
         yield test_client
 
+
+@pytest.fixture
+def viewer_client(tmp_path, monkeypatch):
+    monkeypatch.setenv("SERVEROPS_DB", str(tmp_path / "test.db"))
+    with TestClient(app) as test_client:
+        add_agent()
+        make_user("viewer")
+        assert log_in(test_client).status_code == 200
+        yield test_client
 
 def test_health(client):
     response = client.get("/health")
@@ -83,8 +87,8 @@ def test_latest_for_unknown_server_is_404(client):
 
 def test_reading_survives_restart(tmp_path, monkeypatch):
     monkeypatch.setenv("SERVEROPS_DB", str(tmp_path / "restart.db"))
-    monkeypatch.setenv("SERVEROPS_TOKEN", TOKEN)
     with TestClient(app, headers=HEADERS) as first:
+        add_agent()
         first.post("/readings", json=VALID)
     with TestClient(app) as second:
         make_user()
@@ -107,25 +111,26 @@ def test_wrong_token_is_rejected(client):
     assert response.status_code == 401
 
 
-def test_server_without_configured_token_rejects_everything(client, monkeypatch):
-    monkeypatch.delenv("SERVEROPS_TOKEN")
-    response = client.post("/readings", json=VALID)
-    assert response.status_code == 401
-
 
 
 
 def test_servers_lists_latest_reading_per_server(client):
+    from database import create_agent_token
+
+    other = create_agent_token("other")
     client.post("/readings", json=VALID)
     client.post("/readings", json={**VALID, "cpu_percent": 77.0})
-    client.post("/readings", json={**VALID, "server_name": "other"})
+    client.post(
+        "/readings",
+        json={**VALID, "server_name": "other"},
+        headers={"X-API-Key": other},
+    )
     response = client.get("/servers")
     assert response.status_code == 200
     data = response.json()
     assert [s["server_name"] for s in data] == ["other", "serverops-lab"]
     lab = next(s for s in data if s["server_name"] == "serverops-lab")
     assert lab["cpu_percent"] == 77.0
-
 
 def test_servers_is_empty_before_any_reading(client):
     assert client.get("/servers").json() == []
@@ -491,3 +496,59 @@ def test_expired_session_cannot_read_data(anon_client):
     token = create_session(make_user(), -1)
     anon_client.cookies.set("serverops_session", token)
     assert anon_client.get("/servers").status_code == 401
+
+
+
+
+
+def test_token_cannot_post_for_another_server(client):
+    from database import get_latest_reading
+
+    response = client.post("/readings", json={**VALID, "server_name": "other"})
+    assert response.status_code == 403
+    assert get_latest_reading("other") is None
+
+
+def test_revoked_token_is_rejected(client):
+    from database import list_agent_tokens, revoke_agent_token
+
+    assert client.post("/readings", json=VALID).status_code == 201
+    token_id = list_agent_tokens()[0]["id"]
+    assert revoke_agent_token(token_id) is True
+    assert client.post("/readings", json=VALID).status_code == 401
+
+
+def test_revoking_unknown_or_repeated_token_returns_false(client):
+    from database import list_agent_tokens, revoke_agent_token
+
+    assert revoke_agent_token(9999) is False
+    token_id = list_agent_tokens()[0]["id"]
+    assert revoke_agent_token(token_id) is True
+    assert revoke_agent_token(token_id) is False
+
+
+def test_agent_tokens_are_stored_hashed(client):
+    from database import get_connection
+
+    add_agent("other", "plain-text-example-token")
+    conn = get_connection()
+    hashes = [r[0] for r in conn.execute("SELECT token_hash FROM agent_tokens")]
+    conn.close()
+    assert all("plain-text-example-token" not in h for h in hashes)
+    assert all(len(h) == 64 for h in hashes)
+
+
+def test_generated_tokens_are_unique_and_prefixed(client):
+    from database import create_agent_token
+
+    first = create_agent_token("one")
+    second = create_agent_token("two")
+    assert first != second
+    assert first.startswith("sop_")
+
+
+def test_invalid_server_name_for_token_is_rejected(client):
+    from database import create_agent_token
+
+    with pytest.raises(ValueError):
+        create_agent_token("bad name!")

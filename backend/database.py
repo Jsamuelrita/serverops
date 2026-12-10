@@ -401,3 +401,68 @@ def delete_session(token: str):
     with closing(get_connection()) as conn:
         conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_token_hash(token),))
         conn.commit()
+
+
+
+
+SERVER_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]{1,100}")
+
+
+def init_tokens_db():
+    with closing(get_connection()) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS agent_tokens (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                server_name TEXT NOT NULL,
+                token_hash TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL,
+                revoked_at TEXT
+            )
+            """
+        )
+        conn.commit()
+
+
+def create_agent_token(server_name: str, token: str | None = None) -> str:
+    if not SERVER_NAME_PATTERN.fullmatch(server_name):
+        raise ValueError("Server name must be 1-100 characters: letters, digits, _ . -")
+    token = token or "sop_" + secrets.token_urlsafe(32)
+    with closing(get_connection()) as conn:
+        conn.execute(
+            "INSERT INTO agent_tokens (server_name, token_hash, created_at) "
+            "VALUES (?, ?, ?)",
+            (server_name, _token_hash(token), datetime.now(timezone.utc).isoformat()),
+        )
+        conn.commit()
+    return token
+
+
+def verify_agent_token(token: str):
+    with closing(get_connection()) as conn:
+        row = conn.execute(
+            "SELECT server_name FROM agent_tokens "
+            "WHERE token_hash = ? AND revoked_at IS NULL",
+            (_token_hash(token),),
+        ).fetchone()
+    return row["server_name"] if row else None
+
+
+def list_agent_tokens():
+    with closing(get_connection()) as conn:
+        rows = conn.execute(
+            "SELECT id, server_name, created_at, revoked_at "
+            "FROM agent_tokens ORDER BY id"
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def revoke_agent_token(token_id: int) -> bool:
+    with closing(get_connection()) as conn:
+        cursor = conn.execute(
+            "UPDATE agent_tokens SET revoked_at = ? "
+            "WHERE id = ? AND revoked_at IS NULL",
+            (datetime.now(timezone.utc).isoformat(), token_id),
+        )
+        conn.commit()
+        return cursor.rowcount == 1

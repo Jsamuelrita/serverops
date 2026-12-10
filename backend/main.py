@@ -26,9 +26,11 @@ from database import (
     init_alerts_db,
     init_auth_db,
     init_db,
+    init_tokens_db,
     list_alerts,
     save_reading,
     update_rule,
+    verify_agent_token,
 )
 
 MAX_HISTORY_POINTS = 500
@@ -78,12 +80,11 @@ STATIC_DIR = Path(__file__).parent / "static"
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
-def require_token(key: str | None = Security(api_key_header)):
-    expected = os.environ.get("SERVEROPS_TOKEN", "")
-    if not expected or not key or not secrets.compare_digest(
-        key.encode(), expected.encode()
-    ):
+def require_agent(key: str | None = Security(api_key_header)) -> str:
+    server_name = verify_agent_token(key) if key else None
+    if server_name is None:
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
+    return server_name
 
 
 @asynccontextmanager
@@ -91,6 +92,7 @@ async def lifespan(app: FastAPI):
     init_db()
     init_alerts_db()
     init_auth_db()
+    init_tokens_db()
     yield
 
 
@@ -133,8 +135,12 @@ def health():
     return {"status": "ok"}
 
 
-@app.post("/readings", status_code=201, dependencies=[Depends(require_token)])
-def receive_reading(reading: Reading):
+@app.post("/readings", status_code=201)
+def receive_reading(reading: Reading, agent_server: str = Depends(require_agent)):
+    if reading.server_name != agent_server:
+        raise HTTPException(
+            status_code=403, detail="This token is not valid for that server"
+        )
     received_at = datetime.now(timezone.utc).isoformat()
     reading_id = save_reading(reading.model_dump(), received_at)
     evaluate_alerts(reading.server_name, received_at)

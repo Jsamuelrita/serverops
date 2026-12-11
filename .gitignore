@@ -222,3 +222,6 @@ __marimo__/
 *.db
 
 agent/config.json
+
+logs/
+*.log

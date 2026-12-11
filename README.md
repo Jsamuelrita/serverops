@@ -46,10 +46,10 @@ All chosen tools are free and open source.
 
 ## Milestones
 
-- [x] 1. Set up the Linux lab and collect system readings.
+- [X] 1. Set up the Linux lab and collect system readings.
 - [X] 2. Send, store, and display readings.
-- [x] 3. Add history, charts, alerts, and missing-report detection.
-- [ ] 4. Add login, permissions, and reliability tests.
+- [X] 3. Add history, charts, alerts, and missing-report detection.
+- [X] 4. Add login, permissions, and reliability tests.
 - [ ] 5. Polish, document, and demonstrate the application.
 
 ## Completion criteria
@@ -77,7 +77,8 @@ Early development.
 - Milestone 4.1 (Accounts and login): complete. Users are stored with salted scrypt password hashes, sign in on a login page, and receive an HttpOnly session cookie. The dashboard page redirects to login without a session. Read endpoints are still open until 4.2.
 - Milestone 4.2 (Roles and protected endpoints): complete. All data endpoints require a login. Viewers can read everything, only administrators can change alert rules, and the agent token can only post readings.
 - Milestone 4.3 (Agent credentials): complete. Each server has its own revocable token, created with `manage_tokens.py` and stored only as a hash. A token is valid only for its own server name. The shared token variable was removed.
-- Next: 4.4 reliability: logging, login throttling, a data retention rule, and more tests.
+- Milestone 4.4 (Reliability): complete. Rotating log file, login throttling (5 failures in 10 minutes blocks that username), readings kept for 30 days by default, API docs disabled by default, and 78 automated tests. Milestone 4 is complete.
+- Next: Milestone 5, polish, documentation, screenshots, and a demonstration video.
 
 ## Run the backend (Windows)
 
@@ -89,7 +90,7 @@ pip install -r requirements.txt
 uvicorn main:app --reload
 ```
 
-Then open http://127.0.0.1:8000/docs to try it.
+Then open http://127.0.0.1:8000/ and sign in. The API docs page is disabled by default; set `SERVEROPS_ENABLE_DOCS=1` to enable it for development.
 
 
 
@@ -146,3 +147,17 @@ Passwords are typed at a hidden prompt (at least 12 characters). There is no pub
 - **admin**: view the dashboard and data, change alert rules.
 - **viewer**: view the dashboard and data.
 - **agent token**: one per server. Sends readings for that server only with `POST /readings`.
+
+
+
+## Configuration
+
+Optional environment variables for the backend:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SERVEROPS_DB` | `backend/serverops.db` | Database file |
+| `SERVEROPS_LOG` | `backend/logs/serverops.log` | Log file (`off` disables it) |
+| `SERVEROPS_RETENTION_DAYS` | `30` | Days of readings to keep |
+| `SERVEROPS_OFFLINE_SECONDS` | `30` | Silence before a server is shown offline |
+| `SERVEROPS_ENABLE_DOCS` | unset | Set to `1` to enable `/docs` |

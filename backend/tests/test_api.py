@@ -552,3 +552,137 @@ def test_invalid_server_name_for_token_is_rejected(client):
 
     with pytest.raises(ValueError):
         create_agent_token("bad name!")
+
+
+
+
+def bad_login(client, times, username="alice"):
+    for _ in range(times):
+        response = client.post(
+            "/login", json={"username": username, "password": "wrong password here"}
+        )
+        assert response.status_code == 401
+
+
+def test_five_failures_block_even_the_correct_password(anon_client):
+    make_user()
+    bad_login(anon_client, 5)
+    response = log_in(anon_client)
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == "600"
+    assert anon_client.get("/", follow_redirects=False).status_code == 303
+
+
+def test_four_failures_do_not_block(anon_client):
+    make_user()
+    bad_login(anon_client, 4)
+    assert log_in(anon_client).status_code == 200
+
+
+def test_successful_login_clears_failure_count(anon_client):
+    make_user()
+    bad_login(anon_client, 4)
+    assert log_in(anon_client).status_code == 200
+    bad_login(anon_client, 4)
+    assert log_in(anon_client).status_code == 200
+
+
+def test_block_applies_only_to_that_username(anon_client):
+    make_user()
+    bad_login(anon_client, 5)
+    response = anon_client.post(
+        "/login", json={"username": "someone-else", "password": PASSWORD}
+    )
+    assert response.status_code == 401
+
+
+def test_unknown_usernames_are_throttled_too(anon_client):
+    bad_login(anon_client, 5, username="nobody")
+    response = anon_client.post(
+        "/login", json={"username": "nobody", "password": PASSWORD}
+    )
+    assert response.status_code == 429
+
+
+def test_old_failures_do_not_count(anon_client):
+    from datetime import datetime, timedelta, timezone
+
+    from database import get_connection
+
+    make_user()
+    old = (datetime.now(timezone.utc) - timedelta(minutes=30)).isoformat()
+    conn = get_connection()
+    for _ in range(5):
+        conn.execute(
+            "INSERT INTO login_failures (username, attempted_at) VALUES (?, ?)",
+            ("alice", old),
+        )
+    conn.commit()
+    conn.close()
+    assert log_in(anon_client).status_code == 200
+
+
+def test_failed_login_is_logged_without_the_password(anon_client, caplog):
+    import logging
+
+    make_user()
+    with caplog.at_level(logging.INFO, logger="serverops"):
+        anon_client.post(
+            "/login", json={"username": "alice", "password": "wrong password here"}
+        )
+    assert "login failed" in caplog.text
+    assert "wrong password here" not in caplog.text
+
+
+def test_rejected_agent_token_is_logged_without_the_token(anon_client, caplog):
+    import logging
+
+    with caplog.at_level(logging.INFO, logger="serverops"):
+        anon_client.post(
+            "/readings", json=VALID, headers={"X-API-Key": "secret-wrong-token"}
+        )
+    assert "agent token rejected" in caplog.text
+    assert "secret-wrong-token" not in caplog.text
+
+
+@pytest.mark.parametrize("path", ["/docs", "/openapi.json", "/redoc"])
+def test_api_docs_are_disabled_by_default(anon_client, path):
+    assert anon_client.get(path).status_code == 404
+
+
+def test_purge_removes_only_old_readings(client):
+    from datetime import datetime, timedelta, timezone
+
+    from database import get_connection, purge_old_data, save_reading
+
+    old = (datetime.now(timezone.utc) - timedelta(days=40)).isoformat()
+    save_reading(VALID, old)
+    client.post("/readings", json=VALID)
+    assert purge_old_data(30) == 1
+    conn = get_connection()
+    count = conn.execute("SELECT COUNT(*) FROM readings").fetchone()[0]
+    conn.close()
+    assert count == 1
+
+
+def test_purge_also_removes_expired_sessions(anon_client):
+    from database import create_session, get_connection, purge_old_data
+
+    create_session(make_user(), -1)
+    purge_old_data(30)
+    conn = get_connection()
+    count = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+    conn.close()
+    assert count == 0
+
+
+def test_retention_days_default_and_overrides(monkeypatch):
+    from main import retention_days
+
+    monkeypatch.delenv("SERVEROPS_RETENTION_DAYS", raising=False)
+    assert retention_days() == 30
+    monkeypatch.setenv("SERVEROPS_RETENTION_DAYS", "7")
+    assert retention_days() == 7
+    for bad in ("abc", "0", "-5"):
+        monkeypatch.setenv("SERVEROPS_RETENTION_DAYS", bad)
+        assert retention_days() == 30

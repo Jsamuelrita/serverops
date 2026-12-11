@@ -466,3 +466,73 @@ def revoke_agent_token(token_id: int) -> bool:
         )
         conn.commit()
         return cursor.rowcount == 1
+
+
+
+
+LOGIN_MAX_FAILURES = 5
+LOGIN_WINDOW_MINUTES = 10
+
+
+def init_security_db():
+    with closing(get_connection()) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS login_failures (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL,
+                attempted_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_login_failures "
+            "ON login_failures (username, attempted_at)"
+        )
+        conn.commit()
+
+
+def record_login_failure(username: str):
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(minutes=LOGIN_WINDOW_MINUTES)
+    with closing(get_connection()) as conn:
+        conn.execute(
+            "DELETE FROM login_failures WHERE attempted_at < ?",
+            (cutoff.isoformat(),),
+        )
+        conn.execute(
+            "INSERT INTO login_failures (username, attempted_at) VALUES (?, ?)",
+            (username, now.isoformat()),
+        )
+        conn.commit()
+
+
+def is_login_blocked(username: str) -> bool:
+    since = datetime.now(timezone.utc) - timedelta(minutes=LOGIN_WINDOW_MINUTES)
+    with closing(get_connection()) as conn:
+        count = conn.execute(
+            "SELECT COUNT(*) FROM login_failures "
+            "WHERE username = ? AND attempted_at >= ?",
+            (username, since.isoformat()),
+        ).fetchone()[0]
+    return count >= LOGIN_MAX_FAILURES
+
+
+def clear_login_failures(username: str):
+    with closing(get_connection()) as conn:
+        conn.execute("DELETE FROM login_failures WHERE username = ?", (username,))
+        conn.commit()
+
+
+def purge_old_data(days: int) -> int:
+    now = datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=days)).isoformat()
+    with closing(get_connection()) as conn:
+        deleted = conn.execute(
+            "DELETE FROM readings WHERE received_at < ?", (cutoff,)
+        ).rowcount
+        conn.execute(
+            "DELETE FROM sessions WHERE expires_at <= ?", (now.isoformat(),)
+        )
+        conn.commit()
+        return deleted

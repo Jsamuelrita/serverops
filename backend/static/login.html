@@ -62,9 +62,13 @@
           window.location = "/";
           return;
         }
-        error.textContent = response.status === 401
-          ? "Wrong username or password."
-          : "Login failed (HTTP " + response.status + ").";
+        if (response.status === 401) {
+          error.textContent = "Wrong username or password.";
+        } else if (response.status === 429) {
+          error.textContent = "Too many failed attempts. Wait a few minutes and try again.";
+        } else {
+          error.textContent = "Login failed (HTTP " + response.status + ").";
+        }
       } catch (problem) {
         error.textContent = "Cannot reach the backend.";
       }

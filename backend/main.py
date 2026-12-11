@@ -1,10 +1,12 @@
+import asyncio
 import json
+import logging
 import math
 import os
 import re
-import secrets
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta, timezone
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, Security
@@ -14,6 +16,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from database import (
     authenticate,
+    clear_login_failures,
     create_session,
     delete_session,
     evaluate_alerts,
@@ -26,14 +29,67 @@ from database import (
     init_alerts_db,
     init_auth_db,
     init_db,
+    init_security_db,
     init_tokens_db,
+    is_login_blocked,
     list_alerts,
+    purge_old_data,
+    record_login_failure,
     save_reading,
     update_rule,
     verify_agent_token,
 )
 
 MAX_HISTORY_POINTS = 500
+
+LOG_DEFAULT = Path(__file__).parent / "logs" / "serverops.log"
+DEFAULT_RETENTION_DAYS = 30
+PURGE_INTERVAL_SECONDS = 6 * 3600
+DOCS_ENABLED = os.environ.get("SERVEROPS_ENABLE_DOCS") == "1"
+
+logger = logging.getLogger("serverops")
+
+
+def setup_logging():
+    logger.setLevel(logging.INFO)
+    target = os.environ.get("SERVEROPS_LOG", str(LOG_DEFAULT))
+    if target.lower() == "off" or logger.handlers:
+        return
+    path = Path(target)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handler = RotatingFileHandler(
+        path, maxBytes=1_000_000, backupCount=5, encoding="utf-8"
+    )
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    logger.addHandler(handler)
+
+
+def client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def retention_days() -> int:
+    try:
+        value = int(os.environ.get("SERVEROPS_RETENTION_DAYS", DEFAULT_RETENTION_DAYS))
+    except ValueError:
+        return DEFAULT_RETENTION_DAYS
+    return value if value > 0 else DEFAULT_RETENTION_DAYS
+
+
+def run_purge():
+    days = retention_days()
+    deleted = purge_old_data(days)
+    if deleted:
+        logger.info("retention: deleted %d readings older than %d days", deleted, days)
+
+
+async def purge_loop():
+    while True:
+        await asyncio.sleep(PURGE_INTERVAL_SECONDS)
+        try:
+            await asyncio.to_thread(run_purge)
+        except Exception:
+            logger.exception("retention purge failed")
 
 SESSION_COOKIE = "serverops_session"
 SESSION_HOURS = 12
@@ -80,23 +136,40 @@ STATIC_DIR = Path(__file__).parent / "static"
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
-def require_agent(key: str | None = Security(api_key_header)) -> str:
+def require_agent(
+    request: Request, key: str | None = Security(api_key_header)
+) -> str:
     server_name = verify_agent_token(key) if key else None
     if server_name is None:
+        logger.warning("agent token rejected ip=%s", client_ip(request))
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
     return server_name
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    setup_logging()
     init_db()
     init_alerts_db()
     init_auth_db()
     init_tokens_db()
+    init_security_db()
+    run_purge()
+    task = asyncio.create_task(purge_loop())
     yield
+    task.cancel()
+    with suppress(asyncio.CancelledError):
+        await task
 
 
-app = FastAPI(title="ServerOps Backend", lifespan=lifespan)
+app = FastAPI(
+    title="ServerOps Backend",
+    lifespan=lifespan,
+    docs_url="/docs" if DOCS_ENABLED else None,
+    redoc_url=None,
+    openapi_url="/openapi.json" if DOCS_ENABLED else None,
+)
+
 
 
 SERVICE_NAME = re.compile(r"[A-Za-z0-9@._:-]{1,64}")
@@ -136,8 +209,14 @@ def health():
 
 
 @app.post("/readings", status_code=201)
-def receive_reading(reading: Reading, agent_server: str = Depends(require_agent)):
+def receive_reading(
+    reading: Reading, request: Request, agent_server: str = Depends(require_agent)
+):
     if reading.server_name != agent_server:
+        logger.warning(
+            "token for %r used to post as %r ip=%s",
+            agent_server, reading.server_name, client_ip(request),
+        )
         raise HTTPException(
             status_code=403, detail="This token is not valid for that server"
         )
@@ -146,7 +225,6 @@ def receive_reading(reading: Reading, agent_server: str = Depends(require_agent)
     evaluate_alerts(reading.server_name, received_at)
     evaluate_service_alerts(reading.server_name, received_at)
     return {"id": reading_id, "received_at": received_at, "reading": reading}
-
 
 @app.get("/servers", dependencies=[Depends(require_login)])
 def list_servers():
@@ -181,10 +259,16 @@ def alert_rules():
     return get_rules()
 
 
-@app.put("/alert-rules/{metric}", dependencies=[Depends(require_admin)])
-def change_alert_rule(metric: str, rule: RuleUpdate):
+@app.put("/alert-rules/{metric}")
+def change_alert_rule(
+    metric: str, rule: RuleUpdate, admin: dict = Depends(require_admin)
+):
     if not update_rule(metric, rule.threshold, rule.consecutive):
         raise HTTPException(status_code=404, detail="Unknown metric")
+    logger.info(
+        "alert rule changed metric=%s threshold=%s consecutive=%s by=%r",
+        metric, rule.threshold, rule.consecutive, admin["username"],
+    )
     return {"metric": metric, **rule.model_dump()}
 
 
@@ -208,11 +292,23 @@ class Login(BaseModel):
 
 
 @app.post("/login")
-def login(body: Login, response: Response):
+def login(body: Login, request: Request, response: Response):
+    ip = client_ip(request)
+    if is_login_blocked(body.username):
+        logger.warning("login blocked (too many failures) user=%r ip=%s", body.username, ip)
+        raise HTTPException(
+            status_code=429,
+            detail="Too many failed attempts. Try again in a few minutes.",
+            headers={"Retry-After": "600"},
+        )
     user = authenticate(body.username, body.password)
     if user is None:
+        record_login_failure(body.username)
+        logger.warning("login failed user=%r ip=%s", body.username, ip)
         raise HTTPException(status_code=401, detail="Invalid username or password")
+    clear_login_failures(body.username)
     token = create_session(user["id"], SESSION_HOURS)
+    logger.info("login ok user=%r role=%s ip=%s", user["username"], user["role"], ip)
     response.set_cookie(
         SESSION_COOKIE,
         token,

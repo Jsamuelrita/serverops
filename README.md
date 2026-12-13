@@ -1,4 +1,5 @@
 # ServerOps
+![tests](https://github.com/Jsamuelrita/serverops/actions/workflows/tests.yml/badge.svg)
 
 A Linux server monitoring dashboard built with Python.
 
@@ -6,7 +7,7 @@ An agent on a Linux server reports CPU, memory, disk, uptime and service status 
 
 ## Status
 
-Milestones 1 to 4 are complete. Milestone 5 (documentation, automated checks, screenshots, demonstration) is in progress.
+Milestones 1 to 4 are complete. Milestone 5 (documentation, automated checks, screenshots, demonstration) is in progress. Tests run automatically on every push with GitHub Actions.
 
 - [x] 1. Linux lab and system readings
 - [x] 2. Send, store, and display readings
